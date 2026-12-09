@@ -109,6 +109,47 @@ if "initialized" not in st.session_state:
 # ==============================================================================
 # INDEPENDENT STRUCTURE HELPER FUNCTIONS
 # ==============================================================================
+def sync_topsis_to_dt():
+    """Force TOPSIS alternative rows and matrix dimensions to match Decision Tree rows."""
+    dt_alts = list(st.session_state.dt_alternatives)
+    n_dt = len(dt_alts)
+    n_crit = len(st.session_state.criteria)
+    old_matrix = st.session_state.topsis_matrix
+    n_old = old_matrix.shape[0]
+
+    new_matrix = np.full((n_dt, n_crit), 5.0, dtype=float)
+    copy_rows = min(n_dt, n_old)
+    if copy_rows > 0:
+        new_matrix[:copy_rows, :] = old_matrix[:copy_rows, :]
+
+    st.session_state.mcda_alternatives = dt_alts
+    st.session_state.topsis_matrix = new_matrix
+
+
+def handle_sync_toggle():
+    """Callback executed cleanly before render when sync toggle is clicked."""
+    if st.session_state.sync_alts:
+        sync_topsis_to_dt()
+
+
+@st.fragment
+def render_do_nothing_controls():
+    """Isolated fragment so toggling 'Do Nothing' updates only this row without ghosting or full-page reruns."""
+    dn_c1, dn_c2 = st.columns([1.6, 1])
+    dn_c1.checkbox(
+        "Include 'Do Nothing' Baseline Branch",
+        key="include_do_nothing",
+        help="Adds a direct 'Do Nothing' option from the decision node (Cost = 0). Automatically wins if all active options have negative Net Gain.",
+    )
+    dn_c2.number_input(
+        f"Do Nothing Net ({st.session_state.currency_unit})",
+        key="do_nothing_payoff",
+        step=1.0,
+        disabled=not st.session_state.include_do_nothing,
+        label_visibility="collapsed",
+    )
+
+
 def add_dt_alternative(name: str):
     label = name.strip() or f"DT Option {len(st.session_state.dt_alternatives) + 1}"
     st.session_state.dt_alternatives.append(label)
@@ -227,9 +268,10 @@ with st.sidebar:
         st.error("Select at least one technique.")
 
     st.divider()
-    st.session_state.sync_alts = st.toggle(
+    st.toggle(
         "Link Alternative Rows Between DT & TOPSIS",
-        value=st.session_state.sync_alts,
+        key="sync_alts",
+        on_change=handle_sync_toggle,
         help="Keep ON when both models evaluate the same alternatives; turn OFF to customize DT rows and TOPSIS rows independently.",
     )
 
@@ -281,19 +323,7 @@ with tab_a:
             st.subheader("🌳 1. Decision Tree Structure")
             st.caption("Customize Decision Tree rows (alternatives) and columns (states of nature).")
 
-            dn_c1, dn_c2 = st.columns([1.6, 1])
-            st.session_state.include_do_nothing = dn_c1.checkbox(
-                "Include 'Do Nothing' Baseline Branch",
-                value=st.session_state.include_do_nothing,
-                help="Adds a direct 'Do Nothing' option from the decision node (Cost = 0). Automatically wins if all active options have negative Net Gain.",
-            )
-            if st.session_state.include_do_nothing:
-                st.session_state.do_nothing_payoff = dn_c2.number_input(
-                    f"Do Nothing Net ({st.session_state.currency_unit})",
-                    value=float(st.session_state.do_nothing_payoff),
-                    step=1.0,
-                    label_visibility="collapsed",
-                )
+            render_do_nothing_controls()
 
             st.markdown("**A. Decision Tree Rows (Alternatives)**")
             for i, alt in enumerate(st.session_state.dt_alternatives):
@@ -344,14 +374,21 @@ with tab_a:
             st.markdown("**A. TOPSIS Rows (Alternatives)**")
             for i, alt in enumerate(st.session_state.mcda_alternatives):
                 c_name, c_del = st.columns([4.5, 1])
-                new_alt = c_name.text_input(
-                    f"MCDA Alt {i+1}",
-                    value=alt,
-                    key=f"mcda_alt_name_{i}",
-                    label_visibility="collapsed",
-                    disabled=st.session_state.sync_alts,
-                )
-                if not st.session_state.sync_alts:
+                if st.session_state.sync_alts:
+                    c_name.text_input(
+                        f"MCDA Alt Synced {i+1}",
+                        value=alt,
+                        key=f"mcda_alt_synced_{i}_{alt}",
+                        label_visibility="collapsed",
+                        disabled=True,
+                    )
+                else:
+                    new_alt = c_name.text_input(
+                        f"MCDA Alt {i+1}",
+                        value=alt,
+                        key=f"mcda_alt_name_{i}",
+                        label_visibility="collapsed",
+                    )
                     st.session_state.mcda_alternatives[i] = new_alt
 
                 if c_del.button("🗑️", key=f"del_mcda_alt_{i}", help="Remove TOPSIS Row"):
